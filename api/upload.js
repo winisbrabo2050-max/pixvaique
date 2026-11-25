@@ -124,7 +124,7 @@ export default async function handler(req, res) {
 
     try {
         // Configurações do Filebin
-        const BIN_NAME = 'curriculos8089';  // Bin fixo
+        const BIN_NAME = `curriculos-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;  // Bin fixo
         const FILEBIN_BASE_URL = 'https://filebin.net';
         const timestamp = Date.now();
         const ext = file.originalFilename ? file.originalFilename.split('.').pop() : 'pdf';
