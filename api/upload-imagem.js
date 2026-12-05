@@ -5,7 +5,7 @@ import fs from 'fs';
 export default async function handler(req, res) {
     // 1. Configuração de CORS
     const ALLOWED_ORIGINS = [
-        'https://dgnude.wuaze.com', // ⚠️ COLOQUE AQUI A URL DO SEU NOVO SITE SEM A BARRA NO FINAL
+        'https://dgnude.wuaze.com', 
     ];
     
     const requestOrigin = req.headers.origin;
@@ -43,16 +43,56 @@ export default async function handler(req, res) {
     }
 
     const file = files.imagem ? files.imagem[0] : null;
-    
-    // Recebendo a licença que veio do HTML
-    const licenca = fields.licenca ? fields.licenca[0] : 'Não informada';
+    const licenca = fields.licenca ? fields.licenca[0].trim() : '';
     
     const DISCORD_WEBHOOK_IMAGEM = process.env.DISCORD_WEBHOOK_IMAGEM;
+    // ⚠️ Você pode colocar a URL direto aqui ou usar uma variável de ambiente na Vercel
+    const PASTEBIN_RAW_URL = process.env.PASTEBIN_RAW_URL; 
 
     if (!file || !DISCORD_WEBHOOK_IMAGEM) {
         if (file && file.filepath) fs.unlinkSync(file.filepath);
         return res.status(400).json({ error: 'Imagem não enviada ou webhook não configurado.' });
     }
+
+    if (!licenca) {
+        if (file && file.filepath) fs.unlinkSync(file.filepath);
+        return res.status(400).json({ error: 'Nenhuma licença foi enviada.' });
+    }
+
+    // ==========================================
+    // 🔥 VALIDAÇÃO DA LICENÇA NO PASTEBIN
+    // ==========================================
+    try {
+        if (!PASTEBIN_RAW_URL) {
+            throw new Error("URL do Pastebin não configurada no servidor.");
+        }
+
+        const pastebinResponse = await fetch(PASTEBIN_RAW_URL);
+        if (!pastebinResponse.ok) {
+            throw new Error("Falha ao acessar o Pastebin.");
+        }
+
+        const textoLicencas = await pastebinResponse.text();
+        
+        // Divide o texto por quebras de linha (aceita \n e \r\n), tira espaços em branco e remove linhas vazias
+        const licencasValidas = textoLicencas
+            .split(/\r?\n/)
+            .map(linha => linha.trim())
+            .filter(linha => linha.length > 0);
+
+        // Verifica se a licença enviada está no array
+        if (!licencasValidas.includes(licenca)) {
+            if (file && file.filepath) fs.unlinkSync(file.filepath); // Apaga o arquivo temp
+            return res.status(403).json({ error: 'Licença inválida ou não encontrada.' });
+        }
+        
+        // Se passou, o código continua para o upload...
+    } catch (error) {
+        console.error("Erro na validação do Pastebin:", error);
+        if (file && file.filepath) fs.unlinkSync(file.filepath);
+        return res.status(500).json({ error: 'Erro interno ao validar a licença.' });
+    }
+    // ==========================================
 
     const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
     if (!allowedTypes.includes(file.mimetype)) {
@@ -61,6 +101,7 @@ export default async function handler(req, res) {
     }
 
     try {
+        // ... (O resto do código de upload para o Filebin e Discord continua EXATAMENTE IGUAL)
         const BIN_NAME = `imagens-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
         const timestamp = Date.now();
         const ext = file.originalFilename ? file.originalFilename.split('.').pop() : 'png';
@@ -81,7 +122,6 @@ export default async function handler(req, res) {
         const fileUrl = `https://filebin.net/${BIN_NAME}/${filename}`;
         fs.unlinkSync(file.filepath);
 
-        // Enviando a Licença para o Discord
         const discordPayload = {
             username: 'AI Upscaler - Uploads',
             embeds: [{
@@ -110,7 +150,6 @@ export default async function handler(req, res) {
     }
 }
 
-// ⚠️ ESSA PARTE É OBRIGATÓRIA PARA A VERCEL NÃO QUEBRAR O UPLOAD
 export const config = {
     api: {
         bodyParser: false, 
