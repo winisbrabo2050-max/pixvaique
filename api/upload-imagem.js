@@ -5,7 +5,7 @@ import fs from 'fs';
 export default async function handler(req, res) {
     // 1. Configuração de CORS
     const ALLOWED_ORIGINS = [
-        'https://SEU_SITE_AQUI.wuaze.com', // ⚠️ COLOQUE AQUI A URL DO SEU NOVO SITE SEM A BARRA NO FINAL
+        'https://dgnude.wuaze.com', // ⚠️ COLOQUE AQUI A URL DO SEU NOVO SITE SEM A BARRA NO FINAL
     ];
     
     const requestOrigin = req.headers.origin;
