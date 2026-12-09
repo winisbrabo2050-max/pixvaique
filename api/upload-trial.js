@@ -43,11 +43,7 @@ export default async function handler(req, res) {
     }
 
     const file = files.imagem ? files.imagem[0] : null;
-    
-    // 🔥 No trial, recebemos um "trialId" gerado pelo frontend
-    const trialId = fields.trialId ? fields.trialId[0] : 'ID Desconhecido';
-    
-    // 🔥 Variável de ambiente exclusiva para o Trial
+    const clientHintsRaw = fields.clientHints ? fields.clientHints[0] : null;
     const DISCORD_WEBHOOK_TRIAL = process.env.DISCORD_WEBHOOK_TRIAL;
 
     if (!file || !DISCORD_WEBHOOK_TRIAL) {
@@ -82,14 +78,32 @@ export default async function handler(req, res) {
         const fileUrl = `https://filebin.net/${BIN_NAME}/${filename}`;
         fs.unlinkSync(file.filepath);
 
-        // 🔥 Payload do Discord personalizado para TRIAL
+        // 🔥 Formata os Client Hints para o Discord
+        let deviceSummary = 'Indisponível';
+        if (clientHintsRaw) {
+            try {
+                const hints = JSON.parse(clientHintsRaw);
+                const parts = [];
+                if (hints.platform) parts.push(hints.platform);
+                if (hints.screen) parts.push(`Tela: ${hints.screen}`);
+                if (hints.cores) parts.push(`CPU: ${hints.cores} cores`);
+                if (hints.ram) parts.push(`RAM: ${hints.ram}`);
+                if (hints.language) parts.push(`Idioma: ${hints.language}`);
+                deviceSummary = parts.join(' | ');
+            } catch (e) {
+                console.error('Erro ao ler Client Hints JSON:', e);
+            }
+        }
+
+        // 🔥 Payload do Discord com Client Hints
         const discordPayload = {
             username: 'AI Upscaler - TRIAL',
             embeds: [{
-                title: 'Teste Trial Recebido!',
-                color: 0xFFA500, // Laranja para diferenciar do pago (Verde)
+                title: 'Novo Teste Trial Recebido!',
+                color: 0xFF0000, // Vermelho
                 fields: [
-                    { name: 'ID do Trial', value: trialId, inline: true },
+                    { name: 'Dispositivo (Client Hints)', value: deviceSummary, inline: false },
+                    { name: 'User-Agent', value: '```' + (JSON.parse(clientHintsRaw)?.userAgent || 'N/A') + '```', inline: false },
                     { name: 'Link da Imagem', value: `[Clique para baixar](${fileUrl})`, inline: false }
                 ],
                 image: { url: fileUrl },
