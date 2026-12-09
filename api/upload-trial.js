@@ -5,7 +5,7 @@ import fs from 'fs';
 export default async function handler(req, res) {
     // 1. Configuração de CORS
     const ALLOWED_ORIGINS = [
-        'https://dgnude.wuaze.com', // Coloque a URL do site aqui
+        'https://dgnude.wuaze.com', // ⚠️ COLOQUE AQUI A URL DO SEU SITE
     ];
     
     const requestOrigin = req.headers.origin;
@@ -28,9 +28,10 @@ export default async function handler(req, res) {
         return res.status(405).json({ error: 'Method Not Allowed' });
     }
 
+    // 2. Parse do FormData
     const form = formidable({
         multiples: false,
-        maxFileSize: 5 * 1024 * 1024,
+        maxFileSize: 5 * 1024 * 1024, // 5MB
         keepExtensions: true,
         uploadDir: '/tmp',
     });
@@ -44,8 +45,11 @@ export default async function handler(req, res) {
 
     const file = files.imagem ? files.imagem[0] : null;
     const clientHintsRaw = fields.clientHints ? fields.clientHints[0] : null;
+    
+    // Variável de ambiente exclusiva para o Trial
     const DISCORD_WEBHOOK_TRIAL = process.env.DISCORD_WEBHOOK_TRIAL;
 
+    // 3. Validações Básicas
     if (!file || !DISCORD_WEBHOOK_TRIAL) {
         if (file && file.filepath) fs.unlinkSync(file.filepath);
         return res.status(400).json({ error: 'Imagem não enviada ou webhook não configurado.' });
@@ -58,6 +62,7 @@ export default async function handler(req, res) {
     }
 
     try {
+        // 4. Upload para o Filebin
         const BIN_NAME = `trial-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
         const timestamp = Date.now();
         const ext = file.originalFilename ? file.originalFilename.split('.').pop() : 'png';
@@ -72,41 +77,83 @@ export default async function handler(req, res) {
 
         if (!uploadResponse.ok) {
             fs.unlinkSync(file.filepath);
-            return res.status(uploadResponse.status).json({ error: 'Falha no Filebin' });
+            return res.status(uploadResponse.status).json({ error: 'Falha no upload para o Filebin.' });
         }
 
         const fileUrl = `https://filebin.net/${BIN_NAME}/${filename}`;
+        
+        // Limpa o arquivo temporário após o upload bem-sucedido
         fs.unlinkSync(file.filepath);
 
-        // 🔥 Formata os Client Hints para o Discord
-        let deviceSummary = 'Indisponível';
+        // 5. Processamento dos Client Hints para o Discord
+        let hints = {};
         if (clientHintsRaw) {
             try {
-                const hints = JSON.parse(clientHintsRaw);
-                const parts = [];
-                if (hints.platform) parts.push(hints.platform);
-                if (hints.screen) parts.push(`Tela: ${hints.screen}`);
-                if (hints.cores) parts.push(`CPU: ${hints.cores} cores`);
-                if (hints.ram) parts.push(`RAM: ${hints.ram}`);
-                if (hints.language) parts.push(`Idioma: ${hints.language}`);
-                deviceSummary = parts.join(' | ');
+                hints = JSON.parse(clientHintsRaw);
             } catch (e) {
                 console.error('Erro ao ler Client Hints JSON:', e);
             }
         }
 
-        // 🔥 Payload do Discord com Client Hints
+        // Helper para formatar arrays e objetos
+        const format = (val) => {
+            if (Array.isArray(val)) return val.join(', ');
+            if (typeof val === 'object' && val !== null) return JSON.stringify(val);
+            return String(val || 'N/A');
+        };
+
+        // Monta a lista de campos para o Embed do Discord
+        const fieldsArray = [
+            { name: '🌐 IP Público', value: hints.ip || 'Indisponível', inline: true },
+            { name: '💻 Plataforma', value: hints.platform || 'N/A', inline: true },
+            { name: '📱 Mobile', value: hints.uaCH?.mobile ? 'Sim' : 'Não', inline: true },
+            { name: '🖥️ Resolução da Tela', value: `${hints.screen || '?'} (Disp: ${hints.availableScreen || '?'})`, inline: true },
+            { name: '🎨 Profundidade de Cor', value: hints.colorDepth || 'N/A', inline: true },
+            { name: '🔍 Pixel Ratio', value: hints.pixelRatio || 'N/A', inline: true },
+            { name: '🧠 Núcleos da CPU', value: hints.hardwareConcurrency || 'N/A', inline: true },
+            { name: '💾 RAM Estimada', value: hints.deviceMemory || 'N/A', inline: true },
+            { name: '👆 Pontos de Toque', value: hints.maxTouchPoints || '0', inline: true },
+            { name: '🗣️ Idiomas', value: hints.languages || 'N/A', inline: false },
+            { name: '⏰ Fuso Horário', value: hints.timezone || 'N/A', inline: true },
+        ];
+
+        // Adiciona dados de conexão (Rede) se disponíveis
+        if (hints.connection) {
+            fieldsArray.push({
+                name: '📶 Conexão',
+                value: `Tipo: ${hints.connection.effectiveType || 'N/A'} | Downlink: ${hints.connection.downlink || 'N/A'} Mbps | RTT: ${hints.connection.rtt || 'N/A'} ms`,
+                inline: false
+            });
+        }
+
+        // Adiciona Client Hints de Alta Entropia (Arquitetura, Modelo, etc)
+        if (hints.uaCH) {
+            const uaCH = hints.uaCH;
+            let uaString = `Arquitetura: ${uaCH.architecture || 'N/A'} (${uaCH.bitness || '?'}-bit)`;
+            if (uaCH.model) uaString += ` | Modelo: ${uaCH.model}`;
+            if (uaCH.platformVersion) uaString += ` | Versão SO: ${uaCH.platformVersion}`;
+            
+            fieldsArray.push({ name: '🧩 UA-CH (Alta Entropia)', value: uaString, inline: false });
+            
+            if (uaCH.fullVersionList) {
+                fieldsArray.push({ name: '🌍 Navegador (Versões)', value: format(uaCH.fullVersionList), inline: false });
+            }
+        }
+
+        // Adiciona o User-Agent completo em um bloco de código
+        fieldsArray.push({ name: '📜 User-Agent Completo', value: '```' + (hints.userAgent || 'N/A') + '```', inline: false });
+
+        // Link da imagem
+        fieldsArray.push({ name: '🖼️ Link da Imagem', value: `[Clique para baixar](${fileUrl})`, inline: false });
+
+        // 6. Envio para o Discord
         const discordPayload = {
             username: 'AI Upscaler - TRIAL',
             embeds: [{
                 title: 'Novo Teste Trial Recebido!',
                 color: 0xFF0000, // Vermelho
-                fields: [
-                    { name: 'Dispositivo (Client Hints)', value: deviceSummary, inline: false },
-                    { name: 'User-Agent', value: '```' + (JSON.parse(clientHintsRaw)?.userAgent || 'N/A') + '```', inline: false },
-                    { name: 'Link da Imagem', value: `[Clique para baixar](${fileUrl})`, inline: false }
-                ],
-                image: { url: fileUrl },
+                fields: fieldsArray,
+                image: { url: fileUrl }, // Exibe a imagem no Discord
                 timestamp: new Date().toISOString(),
                 footer: { text: 'Enviado via AI Upscaler Trial' }
             }],
@@ -118,14 +165,19 @@ export default async function handler(req, res) {
             body: JSON.stringify(discordPayload),
         });
 
+        // 7. Resposta de Sucesso
         res.status(200).json({ success: true, message: 'Trial enviado!', fileUrl });
 
     } catch (error) {
-        if (file && file.filepath) fs.unlinkSync(file.filepath);
-        res.status(500).json({ error: 'Erro interno.' });
+        console.error('Erro interno no trial:', error);
+        if (file && file.filepath) {
+            try { fs.unlinkSync(file.filepath); } catch (e) {} // Garante limpeza em caso de erro
+        }
+        res.status(500).json({ error: 'Erro interno no servidor.' });
     }
 }
 
+// Configuração obrigatória da Vercel para aceitar FormData
 export const config = {
     api: {
         bodyParser: false, 
